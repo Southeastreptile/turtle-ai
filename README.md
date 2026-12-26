@@ -218,7 +218,7 @@ turtle-ai includes a built-in staff dashboard, served by the scheduler itself. O
 - the latest scan, with each camera's image, flagged indicators, warnings, and notes
 - the last several scans, expandable for review
 
-It refreshes automatically, works with any number of cameras, and loads nothing from the internet: no external fonts, scripts, or services. Scan history (without camera URLs) is saved next to your captured images so it survives a restart. Images stay on your machine and are removed after `IMAGE_RETENTION_HOURS`, so older history entries may show "Image no longer on disk".
+It refreshes automatically, works with any number of cameras, and loads nothing from the internet: no external fonts, scripts, or services. Scan history (without camera URLs) is saved next to your captured images so it survives a restart, and you can look back over the past 24 hours, 3 days, or 7 days. `DASHBOARD_HISTORY_DAYS` (default 7) sets how far back results are kept. Images stay on your machine and are removed after `IMAGE_RETENTION_HOURS` (default 24; set `0` to keep them), so older history entries may show "Image no longer on disk".
 
 If you set `API_KEY`, the dashboard asks for it once per browser session. To keep the dashboard reachable only from the machine running turtle-ai, bind the port to localhost (`"127.0.0.1:5050:5000"`).
 

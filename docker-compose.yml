@@ -46,6 +46,7 @@ services:
       - TURTLEVISION_WEBHOOK_URL=       # Required when enabled: TurtleVision ingest URL
       - TURTLEVISION_INGEST_KEY=        # Required when enabled: shared secret matching TurtleVision's INGEST_KEY
       - IMAGE_RETENTION_HOURS=24        # Hours to keep captured images on disk before deleting. Set to 0 to disable cleanup.
+      - DASHBOARD_HISTORY_DAYS=7        # Days of scan results the local dashboard keeps (24h / 3-day / 7-day views)
     depends_on:
       - capture
     restart: no # No restart policy for scheduler

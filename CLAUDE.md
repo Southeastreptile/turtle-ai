@@ -114,7 +114,7 @@ Habitat problems (low water, dry substrate, etc.) are deliberately *not* distres
 - `GET /images/<filename>` — serve a captured image by filename from `HOST_IMAGE_DIR`, for local use by the operator. Requires `X-API-Key` header when `API_KEY` env var is set.
 - `GET /image-analysis?image_path=...` — analyze a specific image file. Requires `X-API-Key` header when `API_KEY` env var is set.
 - `GET /dashboard` — local staff dashboard page (`scheduler/dashboard.html`); static, no external requests
-- `GET /api/dashboard` — latest scan, recent history, and per-camera health for the dashboard. Requires `X-API-Key` header when `API_KEY` env var is set.
+- `GET /api/dashboard?hours=24` — latest scan, scans from the past `hours` (up to `DASHBOARD_HISTORY_DAYS`, default 7 days), and per-camera health for the dashboard. Requires `X-API-Key` header when `API_KEY` env var is set.
 - `GET /start-scheduler` — manually start the background scheduler loop (normally auto-starts on launch)
 - `GET /health` — health check
 

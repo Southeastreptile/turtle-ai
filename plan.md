@@ -69,6 +69,41 @@ The ingest path and image display are done (above). Still open:
   dashboard should not present a clean scan as positive confirmation of welfare
 - History/trend view across scans, so gradual changes are visible
 
+### Between-Scan Trends: Not Seen / Not Moving
+Watch how animals do *across* scans, not just within one frame. Two signals:
+
+- **No turtle visible for an extended time** (e.g. days)
+- **A turtle in the same spot for several hours**
+
+Neither can be judged from a single frame. Both become possible now that scan history spans days
+(local dashboard: `DASHBOARD_HISTORY_DAYS`; TurtleVision: `HISTORY_RETENTION_DAYS`).
+
+**Approach:**
+- **Structured visibility.** Add `"turtle_visible": "yes" | "no" | "unclear"` to the prompt's JSON
+  schema. Today "no turtle clearly visible" only appears in free-text notes. The scheduler then
+  counts consecutive `no`/`unclear` scans per camera.
+- **Movement from image comparison, not the model.** Compare consecutive frames from the same
+  camera locally (pixel or region difference within the camera's crop). That is cheap, deterministic,
+  and more reliable for "nothing moved" than asking the model to locate a turtle. The model says
+  whether a turtle is visible; image comparison says whether anything changed. This should replace
+  the current per-frame `unusual_inactivity` guess, which a single still frame can't really support.
+- **Per-camera, operator-set thresholds** (e.g. `NOT_SEEN_HOURS<n>`, `NO_MOVEMENT_HOURS<n>`).
+  Normal behavior varies by species and season: box turtles burrow for days, and some species
+  brumate in winter. Keep this generic and in the operator's config, never hardcoded.
+- **Warnings, not alerts.** Treat these signals like habitat warnings: show them on the dashboards,
+  but do not fire a Twilio alert by default.
+- **Surface per camera** on the local dashboard and TurtleVision, alongside camera status,
+  e.g. "Cam 4: no turtle seen for 38 h", "Cam 7: no movement for 5 h".
+
+**Caveats:**
+- **Missed small turtles.** The model already misses small turtles in these frames (see CLAUDE.md
+  → Model Limitations), so "not seen" often means "not resolved", especially on wide room cameras.
+  Close-up bin cameras are far more dependable for this signal.
+- **Lighting changes.** Heat-lamp cycles and day/night shifts change frames without any animal moving.
+  Only compare frames within `ACTIVE_HOURS`, and skip the transition periods.
+- **Scan interval.** Scans run every `INTERVAL` minutes, so a turtle can move and return between
+  them. Native video (below) is the eventual fix.
+
 ### MCP Server (Multi-Agent Use)
 Wrap the scheduler as an [MCP (Model Context Protocol)](https://modelcontextprotocol.io/) server so other AI agents can call `scan_cameras` as a native tool.
 

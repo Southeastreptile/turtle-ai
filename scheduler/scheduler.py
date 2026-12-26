@@ -6,7 +6,7 @@ import base64
 import json
 import logging
 import io
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Optional, Dict, Any
 
 from PIL import Image
@@ -76,6 +76,10 @@ class Config:
     # Default: 24 hours. For users who push to TurtleVision/cloud storage, a short window is fine.
     # For users running offline with no dashboard, increase this or set to 0 to keep images longer.
     IMAGE_RETENTION_HOURS = float(os.getenv("IMAGE_RETENTION_HOURS", 24))
+
+    # How many days of scan results the local dashboard keeps (results only; images follow
+    # IMAGE_RETENTION_HOURS). Older history entries show "Image no longer on disk" once their image is gone.
+    DASHBOARD_HISTORY_DAYS = max(1.0, float(os.getenv("DASHBOARD_HISTORY_DAYS", 7)))
 
     @classmethod
     def get_camera_crop(cls, camera_index: int):
@@ -322,12 +326,23 @@ def push_to_turtlevision(cameras: list) -> None:
 # Recent scans are kept in memory and saved to HOST_IMAGE_DIR so the local dashboard
 # survives a restart. Nothing here leaves the machine. Camera URLs (which can contain
 # stream tokens) are never stored.
-HISTORY_LIMIT = 20
+HISTORY_MAX_SCANS = 10000  # backstop in case INTERVAL is tiny; time-based trimming normally governs
 _history: list = []  # newest first
 _history_lock = threading.Lock()
 
 def _history_path() -> str:
     return os.path.join(Config.HOST_IMAGE_DIR, "scan_history.json")
+
+def _scan_time(scan: dict) -> Optional[datetime]:
+    try:
+        return datetime.fromisoformat(scan["scannedAt"])
+    except (KeyError, TypeError, ValueError):
+        return None
+
+def _trim_history() -> None:
+    """Drop scans older than DASHBOARD_HISTORY_DAYS. Caller holds _history_lock."""
+    cutoff = datetime.now(timezone.utc) - timedelta(days=Config.DASHBOARD_HISTORY_DAYS)
+    _history[:] = [s for s in _history[:HISTORY_MAX_SCANS] if (_scan_time(s) or cutoff) >= cutoff]
 
 def _load_history() -> None:
     try:
@@ -335,7 +350,8 @@ def _load_history() -> None:
             loaded = json.load(f)
         if isinstance(loaded, list):
             with _history_lock:
-                _history[:] = loaded[:HISTORY_LIMIT]
+                _history[:] = loaded
+                _trim_history()
             logger.info(f"Loaded {len(_history)} scan(s) of dashboard history.")
     except FileNotFoundError:
         pass
@@ -360,7 +376,7 @@ def record_scan(cameras: list) -> None:
         }
         with _history_lock:
             _history.insert(0, entry)
-            del _history[HISTORY_LIMIT:]
+            _trim_history()
             snapshot = list(_history)
         if os.path.isdir(Config.HOST_IMAGE_DIR):
             tmp = _history_path() + ".tmp"
@@ -706,11 +722,21 @@ def dashboard_page():
 @app.route('/api/dashboard', methods=["GET"])
 @require_api_key
 def api_dashboard():
+    """Latest scan, camera health, and the scans from the past ?hours= (default 24, up to the kept history)."""
     with _history_lock:
         history = list(_history)
+    max_hours = Config.DASHBOARD_HISTORY_DAYS * 24
+    try:
+        hours = min(max(float(request.args.get("hours", 24)), 1.0), max_hours)
+    except ValueError:
+        hours = 24.0
+    since = datetime.now(timezone.utc) - timedelta(hours=hours)
+    window = [s for s in history if (_scan_time(s) or since) >= since]
     return jsonify({
         "latest": history[0] if history else None,
-        "history": history[:10],
+        "history": window,
+        "hours": hours,
+        "maxHours": max_hours,
         "cameraHealth": camera_health(history),
         "intervalMinutes": Config.INTERVAL,
     })

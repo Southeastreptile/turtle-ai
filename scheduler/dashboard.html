@@ -43,6 +43,10 @@
   .card.unhealthy .status { background: none; padding: 0; }
   .img { background: #1a1714; }
   .img img { display: block; width: 100%; max-height: 220px; object-fit: cover; }
+  .zoom { display: block; width: 100%; padding: 0; border: 0; background: none; cursor: zoom-in; }
+  .full { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; padding: 1rem; background: rgba(0,0,0,.85); cursor: zoom-out; }
+  .full img { max-width: 100%; max-height: 100%; object-fit: contain; }
+  .full-close { position: absolute; top: 1rem; right: 1rem; padding: .25rem .75rem; border: 0; border-radius: .25rem; background: rgba(255,255,255,.15); color: #fff; font: inherit; font-size: .875rem; font-weight: 600; cursor: pointer; }
   .noimg { display: flex; align-items: center; justify-content: center; font-size: .75rem; padding: 2rem 0; background: var(--surface-raised); color: var(--border); }
   .body { padding: 1rem; display: flex; flex-direction: column; gap: .75rem; background: var(--surface); }
   .badge { display: inline-block; font-size: .75rem; font-weight: 500; padding: .125rem .5rem; border-radius: 999px; margin: 0 .25rem .25rem 0; background: var(--distress); color: #fff; }
@@ -61,6 +65,13 @@
   .tag.d { background: var(--distress); color: #fff; font-weight: 600; }
   .tag.e { background: var(--border); color: var(--muted); }
   details .inner { padding: 1rem; background: var(--background); }
+  .hist-head { display: flex; align-items: center; justify-content: space-between; gap: .75rem; flex-wrap: wrap; margin-bottom: .75rem; }
+  .hist-head h2 { margin: 0; }
+  .ranges { display: flex; gap: .25rem; }
+  .ranges button { font: inherit; font-size: .75rem; padding: .25rem .6rem; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--muted); cursor: pointer; }
+  .ranges button.on { background: #2e2a22; border-color: #2e2a22; color: #fff; }
+  .day { font-size: .75rem; font-weight: 600; color: var(--muted); margin: .75rem 0 .25rem; }
+  .day:first-child { margin-top: 0; }
   .empty { text-align: center; padding: 3rem 0; }
   .empty .big { font-size: 2.5rem; margin: 0 0 1rem; }
   .empty .t { font-weight: 600; margin: 0; }
@@ -79,6 +90,9 @@
   var apiKey = "";
   try { apiKey = sessionStorage.getItem(KEY_STORE) || ""; } catch (e) {}
   var blobUrls = [];
+  var RANGE_STORE = "turtle-ai-history-hours";
+  var rangeHours = 24;
+  try { rangeHours = Number(sessionStorage.getItem(RANGE_STORE)) || 24; } catch (e) {}
 
   function el(tag, cls, text) {
     var n = document.createElement(tag);
@@ -89,6 +103,39 @@
 
   function headers() { return apiKey ? { "X-API-Key": apiKey } : {}; }
 
+  // Full-size image viewer. It copies the image into its own blob URL so a dashboard
+  // refresh (which revokes the card blobs) can't blank an image that is open.
+  var fullBox = null;
+  var fullUrl = null;
+  function closeFull() {
+    if (!fullBox) return;
+    fullBox.remove();
+    fullBox = null;
+    if (fullUrl) { URL.revokeObjectURL(fullUrl); fullUrl = null; }
+  }
+  function openFull(src) {
+    closeFull();
+    fullBox = el("div", "full");
+    fullBox.setAttribute("role", "dialog");
+    fullBox.setAttribute("aria-modal", "true");
+    fullBox.setAttribute("aria-label", "Full image");
+    var img = document.createElement("img");
+    img.alt = "Full-size camera image";
+    var close = el("button", "full-close", "Close ✕");
+    close.type = "button";
+    fullBox.appendChild(img);
+    fullBox.appendChild(close);
+    fullBox.addEventListener("click", closeFull);
+    document.body.appendChild(fullBox);
+    close.focus();
+    fetch(src).then(function (r) { return r.blob(); }).then(function (b) {
+      if (!fullBox) return;
+      fullUrl = URL.createObjectURL(b);
+      img.src = fullUrl;
+    }).catch(function () { img.src = src; });
+  }
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape") closeFull(); });
+
   // Images may sit behind the API key, so fetch them with the header and show a blob.
   function loadImage(filename, holder, fallbackText) {
     fetch("images/" + encodeURIComponent(filename), { headers: headers() })
@@ -96,12 +143,17 @@
       .then(function (b) {
         var url = URL.createObjectURL(b);
         blobUrls.push(url);
+        var btn = el("button", "zoom");
+        btn.type = "button";
+        btn.setAttribute("aria-label", "View full image");
         var img = document.createElement("img");
         img.alt = "";
         img.src = url;
+        btn.appendChild(img);
+        btn.addEventListener("click", function () { openFull(url); });
         holder.className = "img";
         holder.textContent = "";
-        holder.appendChild(img);
+        holder.appendChild(btn);
       })
       .catch(function () { holder.textContent = fallbackText; });
   }
@@ -233,14 +285,37 @@
     ls.appendChild(grid);
     wrap.appendChild(ls);
 
-    var past = (data.history || []).slice(1);
-    if (past.length) {
-      var hs = section("Scan History");
-      var list = el("div", "history");
-      past.forEach(function (scan, i) { list.appendChild(historyRow(scan, i)); });
-      hs.appendChild(list);
-      wrap.appendChild(hs);
-    }
+    // history[0] is normally the latest scan itself, already shown above.
+    var hist = data.history || [];
+    var past = hist.length && hist[0].scannedAt === latest.scannedAt ? hist.slice(1) : hist;
+    var hs = el("div");
+    var head = el("div", "hist-head");
+    head.appendChild(el("h2", null, "Scan History · " + past.length + (past.length === 1 ? " scan" : " scans")));
+    var ranges = el("div", "ranges");
+    var maxHours = data.maxHours || 24;
+    [[24, "24 hours"], [72, "3 days"], [168, "7 days"]].forEach(function (r) {
+      if (r[0] > maxHours && r[0] !== 24) return;
+      var b = el("button", r[0] === data.hours ? "on" : null, r[1]);
+      b.type = "button";
+      b.addEventListener("click", function () {
+        rangeHours = r[0];
+        try { sessionStorage.setItem(RANGE_STORE, String(rangeHours)); } catch (e) {}
+        load(true);
+      });
+      ranges.appendChild(b);
+    });
+    head.appendChild(ranges);
+    hs.appendChild(head);
+    var list = el("div", "history");
+    if (!past.length) list.appendChild(el("p", "sub", "No earlier scans in this range."));
+    var lastDay = null;
+    past.forEach(function (scan, i) {
+      var day = new Date(scan.scannedAt).toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" });
+      if (day !== lastDay) { list.appendChild(el("p", "day", day)); lastDay = day; }
+      list.appendChild(historyRow(scan, i));
+    });
+    hs.appendChild(list);
+    wrap.appendChild(hs);
     app.replaceChildren(wrap);
   }
 
@@ -266,9 +341,9 @@
 
   var timer = null;
   var firstLoad = true;
-  function load() {
+  function load(force) {
     clearTimeout(timer);
-    fetch("api/dashboard", { headers: headers() })
+    fetch("api/dashboard?hours=" + encodeURIComponent(rangeHours), { headers: headers() })
       .then(function (r) {
         if (r.status === 401) { askForKey(apiKey ? "That key didn't work." : "This dashboard needs the API key set in docker-compose."); return null; }
         if (!r.ok) throw new Error(r.status);
@@ -277,7 +352,7 @@
       .then(function (data) {
         if (!data) return;
         // Don't wipe a history row the user has open: skip re-render while one is expanded.
-        if (firstLoad || !document.querySelector("details[open]")) render(data);
+        if (force === true || firstLoad || !document.querySelector("details[open]")) render(data);
         firstLoad = false;
         timer = setTimeout(load, 30000);
       })
